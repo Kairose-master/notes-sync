@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NotesSync</string>
+    <string name="welcome_title">Choose your NotesSync folder</string>
+    <string name="welcome_text">Select the folder that Syncthing syncs with your Mac. Select the NotesSync folder itself, not the notes folder inside it.</string>
+    <string name="choose_folder">Choose folder</string>
+    <string name="change_folder">Change folder</string>
+    <string name="no_picker">This device has no folder picker</string>
+    <string name="notes">Notes</string>
+    <string name="folders">Folders</string>
+    <string name="no_notes">No notes yet</string>
+    <string name="no_results">No results</string>
+    <string name="search">Search titles and text</string>
+    <string name="refresh">Refresh</string>
+    <string name="more">More options</string>
+    <string name="back">Back</string>
+    <string name="clear">Clear</string>
+    <string name="new_note">New note</string>
+    <string name="edit">Edit</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="discard">Discard</string>
+    <string name="ok">OK</string>
+    <string name="discard_question">Discard your changes?</string>
+    <string name="pending">Waiting for the Mac: %1$d</string>
+    <string name="missing_notes">This folder has no notes folder. Choose the NotesSync folder, or wait for Syncthing to finish.</string>
+    <string name="read_error">The folder could not be read. Refresh, or choose it again.</string>
+    <string name="conflicts">Sync conflicts</string>
+    <string name="conflict">Conflict</string>
+    <string name="conflict_copy">This is a sync conflict copy.</string>
+    <string name="conflicts_text">Syncthing keeps these copies when two devices change the same file. The note in its folder is the current one.</string>
+    <string name="untitled">Untitled</string>
+    <string name="note_gone">This note is no longer in the folder</string>
+    <string name="note_unreadable">Could not open the note</string>
+    <string name="done">Done</string>
+    <string name="not_done">Not done</string>
+    <string name="hint_new">The first line becomes the title. The note is created in “Android에서” in Apple Notes.</string>
+    <string name="hint_unchanged">Text added at the end is appended to the note. Any other change is saved as a new note.</string>
+    <string name="hint_append">The added text will be appended to this note as a new line.</string>
+    <string name="hint_changed">Existing text was changed, so this will be saved as a new note in “Android에서”. The original stays as it is.</string>
+    <string name="saved_append">Saved. The Mac will append the text to this note. If the note is locked or has attachments, it becomes a new note in “Android에서”.</string>
+    <string name="saved_new">Saved. The Mac will create a new note in “Android에서”.</string>
+    <string name="save_failed">Could not save. Your text is still in the editor.</string>
+</resources>

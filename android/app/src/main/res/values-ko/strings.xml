@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NotesSync</string>
+    <string name="welcome_title">NotesSync 폴더를 선택하세요</string>
+    <string name="welcome_text">Syncthing이 Mac과 동기화하는 폴더를 선택하세요. 안에 있는 notes 폴더가 아니라 NotesSync 폴더 자체를 선택해야 합니다.</string>
+    <string name="choose_folder">폴더 선택</string>
+    <string name="change_folder">폴더 변경</string>
+    <string name="no_picker">이 기기에는 폴더 선택 화면이 없습니다</string>
+    <string name="notes">메모</string>
+    <string name="folders">폴더</string>
+    <string name="no_notes">아직 메모가 없습니다</string>
+    <string name="no_results">검색 결과가 없습니다</string>
+    <string name="search">제목과 본문 검색</string>
+    <string name="refresh">새로 고침</string>
+    <string name="more">옵션 더보기</string>
+    <string name="back">뒤로</string>
+    <string name="clear">지우기</string>
+    <string name="new_note">새 메모</string>
+    <string name="edit">편집</string>
+    <string name="save">저장</string>
+    <string name="cancel">취소</string>
+    <string name="discard">버리기</string>
+    <string name="ok">확인</string>
+    <string name="discard_question">변경 내용을 버릴까요?</string>
+    <string name="pending">Mac에서 가져가기를 기다리는 파일: %1$d개</string>
+    <string name="missing_notes">이 폴더에 notes 폴더가 없습니다. NotesSync 폴더를 선택하거나 Syncthing 동기화가 끝날 때까지 기다리세요.</string>
+    <string name="read_error">폴더를 읽을 수 없습니다. 새로 고치거나 폴더를 다시 선택하세요.</string>
+    <string name="conflicts">동기화 충돌</string>
+    <string name="conflict">충돌</string>
+    <string name="conflict_copy">동기화 충돌로 생긴 사본입니다.</string>
+    <string name="conflicts_text">두 기기에서 같은 파일을 바꾸면 Syncthing이 이 사본을 남깁니다. 원래 폴더에 있는 메모가 현재 메모입니다.</string>
+    <string name="untitled">제목 없음</string>
+    <string name="note_gone">이 메모는 폴더에 더 이상 없습니다</string>
+    <string name="note_unreadable">메모를 열 수 없습니다</string>
+    <string name="done">완료</string>
+    <string name="not_done">미완료</string>
+    <string name="hint_new">첫 줄이 제목이 됩니다. Apple 메모의 ‘Android에서’ 폴더에 만들어집니다.</string>
+    <string name="hint_unchanged">끝에 추가한 내용은 이 메모에 덧붙습니다. 그 밖의 변경은 새 메모로 저장됩니다.</string>
+    <string name="hint_append">추가한 내용이 이 메모 끝에 새 줄로 덧붙습니다.</string>
+    <string name="hint_changed">기존 내용이 바뀌어 ‘Android에서’ 폴더에 새 메모로 저장됩니다. 원래 메모는 그대로 남습니다.</string>
+    <string name="saved_append">저장했습니다. Mac이 이 메모에 내용을 덧붙입니다. 메모가 잠겨 있거나 첨부 파일이 있으면 ‘Android에서’ 폴더에 새 메모로 만들어집니다.</string>
+    <string name="saved_new">저장했습니다. Mac이 ‘Android에서’ 폴더에 새 메모를 만듭니다.</string>
+    <string name="save_failed">저장할 수 없습니다. 입력한 내용은 편집기에 남아 있습니다.</string>
+</resources>

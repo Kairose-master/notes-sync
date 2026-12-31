@@ -12,3 +12,16 @@ config.local*
 .stfolder/
 .stversions/
 test/.tmp/
+# The app sources are not exported notes
+!/ios/NotesSync/
+# App builds
+ios/build/
+xcuserdata/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.apk
+*.jks

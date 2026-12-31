@@ -9,12 +9,14 @@ Apple Notes --(every 60 s)--> ~/NotesSync/notes/  --Syncthing--> Android (read)
 Apple Notes <--(every 60 s)-- ~/NotesSync/inbox/  <--Syncthing-- Android (write)
 ```
 
+There is also an [Android app](#android-app), and an [iPhone and iPad app](#iphone-and-ipad-app) that uses iCloud Drive instead of Syncthing.
+
 It needs only what macOS includes: `bash` and `osascript`.
 
 ## Why Syncthing
 
 - **It works without Google.** Google services are blocked in mainland China. Syncthing needs no Google account or Play services.
-- **It is peer to peer.** Devices connect directly, with encryption, and no cloud storage holds your notes. On the same Wi-Fi, no internet connection is needed.
+- **It is peer to peer.** Devices connect directly, with encryption, and no cloud storage holds your notes (unless you use the optional [iCloud Drive folder](#icloud-drive-folder)). On the same Wi-Fi, no internet connection is needed.
 - **It is quicker to use than iCloud on the web.** Notes are local files on the phone, so they open at once and work offline.
 
 Away from the local network, Syncthing uses public discovery and relay servers, which can be slow or unreachable from some networks. If so, set the Mac's address by hand in Syncthing, for example over a VPN between your devices.
@@ -51,6 +53,65 @@ Save a `.md`, `.markdown` or `.txt` file in `inbox/`.
 
 Markdown is imported as plain text.
 
+## Android app
+
+The app in `android/` browses, searches and shows the notes, and writes new text to `inbox/`. It works on the folder that Syncthing-Fork syncs, so set up [Syncthing](#set-up-android) first. It needs Android 8 or later, uses no Google services, and asks for no permissions, not even network access.
+
+1. Build it with a JDK 17 or later and the Android SDK (API 35). Either open `android/` in Android Studio, which includes a JDK and offers to install the SDK, or run:
+
+   ```
+   cd android
+   ./gradlew assembleDebug
+   ```
+
+   The first build downloads Gradle and libraries. If you are travelling to China, build and install the app before you leave.
+2. Install `android/app/build/outputs/apk/debug/app-debug.apk`, for example with `adb install`, or copy it to the phone and open it.
+3. On first launch, choose the `NotesSync` folder itself, not the `notes` folder inside it.
+
+Sync conflict copies (`*.sync-conflict-*`) are listed separately under **Sync conflicts**.
+
+## iPhone and iPad app
+
+iOS apps cannot read Apple Notes. The app in `ios/` works on a folder in iCloud Drive that the bridge keeps up to date. It is useful for notes that exist only on the Mac, or for plain-text copies. It needs iOS 17 and Xcode 16 or later.
+
+1. Turn on iCloud Drive on the Mac and the device, with the same Apple Account, and run `bash install.sh` on the Mac. See [iCloud Drive folder](#icloud-drive-folder).
+2. Open `ios/NotesSync.xcodeproj` in Xcode. Under Signing & Capabilities, select your team, and change the bundle identifier if Xcode says that it is taken.
+3. Select your device and run. The first time, turn on Developer Mode on the device, and trust the certificate in Settings > General > VPN & Device Management if asked.
+4. In the app, choose **iCloud Drive > NotesSync**.
+
+A free Apple Account is enough, because the app uses the folder picker and no iCloud entitlement. Apps signed with a free account stop opening after 7 days; run the app from Xcode again to renew it.
+
+Files that are not on the device yet are downloaded when the app sees them. Search covers a note's text once it is downloaded.
+
+## How edits in the apps are handled
+
+The bridge can only add to an existing note, so the apps never write to `notes/`. What happens depends on the change, and the editor shows which case applies:
+
+| Change | Result |
+| --- | --- |
+| Text added only at the end | The added part is appended to the note, starting on a new line |
+| Any other change | The whole text becomes a new note in `Android에서`; the original stays as it is |
+| New note | A new note in `Android에서`; the first line is the title |
+
+Text continued on the last line also starts on a new line in Apple Notes. Notes that are locked or have attachments get a new note instead of an addition. The apps show how many files are still waiting for the Mac. A change appears in the app after the Mac has imported and exported it again, usually within a few minutes.
+
+## iCloud Drive folder
+
+If iCloud Drive is on, the bridge keeps a second copy for the iPhone and iPad app in `NotesSync` in iCloud Drive. It creates the folder itself.
+
+- After each export, `notes/` is copied there. Only changed files are written, and files that are gone from `~/NotesSync/notes` are deleted. Do not keep your own files in this `notes` folder.
+- Its `inbox/` works like the other inbox.
+- A problem with iCloud Drive is logged, but does not stop the Syncthing folder.
+- macOS may ask for access to iCloud Drive. Choose **Allow**.
+
+**This puts unencrypted copies of your notes in iCloud Drive.** To turn it off, install with:
+
+```
+NOTES_SYNC_ICLOUD_DIR=off bash install.sh
+```
+
+Files already in iCloud Drive stay there; delete the folder yourself. To use another folder, set the variable to its full path. The folder that contains it must exist. `install.sh` stores the setting, so give it again each time you run the installer.
+
 ## Commands
 
 ```
@@ -68,6 +129,7 @@ Markdown is imported as plain text.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `NOTES_SYNC_DIR` | `~/NotesSync` | Synced folder. Set it when you run `install.sh`. |
+| `NOTES_SYNC_ICLOUD_DIR` | `NotesSync` in iCloud Drive | [iCloud Drive folder](#icloud-drive-folder). `off` or empty disables it. Set it when you run `install.sh`. |
 | `NOTES_SYNC_TIMEOUT` | `600` | Seconds before a hung run is stopped |
 | `NOTES_SYNC_ALLOW_MASS_DELETE` | unset | Set to `1` for one export to confirm a large deletion |
 
@@ -87,7 +149,7 @@ The log is `~/Library/Logs/notes-sync.log`. Exit codes: 0 success, 1 some items 
 
 ## Privacy
 
-- notes-sync makes no network connections. Syncthing does the transfer.
+- notes-sync and the apps make no network connections. Syncthing and iCloud Drive do the transfer.
 - The log has counts and error numbers, never titles or text.
 - Exported notes are **unencrypted files** on both devices, and apps with storage access on the phone can read them. Use a screen lock and device encryption.
 - `~/NotesSync/.state` contains file names. The installer adds it to `.stignore`, so it is not synced.
@@ -99,6 +161,8 @@ bash test/run.sh
 ```
 
 The tests use a fake Notes and work only inside `test/.tmp`.
+
+For the apps, run `./gradlew test` in `android/`, and `bash ios/test-mac.sh` or Product > Test in Xcode.
 
 ## License
 

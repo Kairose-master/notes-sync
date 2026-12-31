@@ -18,6 +18,8 @@
     <string>en_US.UTF-8</string>
     <key>NOTES_SYNC_DIR</key>
     <string>__SYNC_DIR__</string>
+    <key>NOTES_SYNC_ICLOUD_DIR</key>
+    <string>__ICLOUD_DIR__</string>
   </dict>
   <key>StartInterval</key>
   <integer>60</integer>

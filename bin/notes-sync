@@ -8,6 +8,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)" || exit 2
 export NOTES_SYNC_LIB="$HERE/lib"
 export NOTES_SYNC_DIR="${NOTES_SYNC_DIR:-$HOME/NotesSync}"
 TIMEOUT="${NOTES_SYNC_TIMEOUT:-600}"
+# Unset: the default folder. Empty or "off": disabled.
+NOTES_SYNC_ICLOUD_DIR="${NOTES_SYNC_ICLOUD_DIR-$HOME/Library/Mobile Documents/com~apple~CloudDocs/NotesSync}"
+if [ "$NOTES_SYNC_ICLOUD_DIR" = off ]; then NOTES_SYNC_ICLOUD_DIR=""; fi
+export NOTES_SYNC_ICLOUD_DIR
 LABEL="com.kairose.notes-sync"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/notes-sync.log"
@@ -27,7 +31,8 @@ Usage: notes-sync <command>
   install     install and start the launchd agent (--no-load: only write the plist)
   uninstall   stop and remove the launchd agent (keeps all files)
 
-Environment: NOTES_SYNC_DIR (default ~/NotesSync), NOTES_SYNC_TIMEOUT (seconds, default 600)
+Environment: NOTES_SYNC_DIR (default ~/NotesSync), NOTES_SYNC_TIMEOUT (seconds, default 600),
+  NOTES_SYNC_ICLOUD_DIR (default NotesSync in iCloud Drive if that exists; "off" disables it)
 USAGE
 }
 
@@ -98,6 +103,7 @@ install_agent() {
   text="$(cat "$HERE/launchd/$LABEL.plist.template")" || return 2
   text="${text//__SCRIPT__/$(xml_escape "$HERE/bin/notes-sync")}"
   text="${text//__SYNC_DIR__/$(xml_escape "$NOTES_SYNC_DIR")}"
+  text="${text//__ICLOUD_DIR__/$(xml_escape "$NOTES_SYNC_ICLOUD_DIR")}"
   text="${text//__HOME__/$(xml_escape "$HOME")}"
   mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs" || return 2
   printf '%s\n' "$text" > "$PLIST.tmp" && plutil -lint -s "$PLIST.tmp" && mv "$PLIST.tmp" "$PLIST" || return 2

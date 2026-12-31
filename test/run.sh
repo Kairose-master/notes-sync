@@ -113,6 +113,88 @@ check "active lock, manual" code 75 "$NS" export
 check "active lock, run" code 0 "$NS" run
 pkill -P $P; kill $P 2>/dev/null; wait $P 2>/dev/null; rm -rf "$NOTES_SYNC_DIR/.state/lock"
 
+# ---------- iCloud Drive (a fake folder) ----------
+check "no iCloud Drive, no iCloud output" bash -c '! grep -q "icloud m" "$1"' _ "$TMP/out"
+mkdir -p "$TMP/Cloud Docs"; export NOTES_SYNC_ICLOUD_DIR="$TMP/Cloud Docs/NotesSync"; IC="$NOTES_SYNC_ICLOUD_DIR"
+rm -f "$IN/SECRET.txt" "$IN/link.txt" "$IN/empty.md"
+last() { "$NS" "$@" > "$TMP/last" 2>&1; local got=$?; cat "$TMP/last" >> "$TMP/out"; return $got; }
+said() { grep -qF -- "$1" "$TMP/last" || { cat "$TMP/last"; return 1; }; }
+same() { diff -r "$NOTES_SYNC_DIR/notes" "$IC/notes"; }
+db 'd.notes.push({id:"c1",name:"SECRET 구름",folder:"iCloud/구름/하위",modified:1000,body:"<div>cloud</div>"})'
+check "mirror" last export
+check "mirror equals source" same
+check "only notes and inbox" is "$(ls -A "$IC" | tr '\n' ' ')" "inbox notes "
+C1="$IC/notes/iCloud/구름/하위/SECRET 구름-$(printf c1 | shasum | cut -c1-8).md"
+before="$(stat -f '%m %i %c' "$C1")"
+check "mirror again" last export
+check "nothing copied again" said 'copied=0 '
+check "mirrored file untouched" is "$(stat -f '%m %i %c' "$C1")" "$before"
+db 'const n=d.notes.find(n=>n.id=="c1"); n.modified=2000; n.body="<div>cloud changed</div>"'
+check "mirror change" last export
+check "one copied" said 'copied=1 '
+check "changed file equals source" same
+printf 'edited on the phone' > "$C1"; printf 'stray' > "$IC/notes/stray.md"; touch "$IC/notes/.DS_Store"
+ln -s "$NOTES_SYNC_DIR/notes" "$IC/notes/link"
+check "mirror repairs" last export
+rm -f "$IC/notes/.DS_Store"
+check "repaired" same
+check "link target untouched" test -n "$(ls "$NOTES_SYNC_DIR/notes")"
+rm "$C1"; EV="$(dirname "$C1")/.$(basename "$C1").icloud"; printf 'bplist' > "$EV"
+check "evicted file waits" last export
+check "evicted counted" said 'waiting=1 errors=0'
+check "evicted file not replaced" test ! -e "$C1"
+db 'd.notes=d.notes.filter(n=>n.id!="c1")'
+check "mirror delete" last export
+check "deleted folders are gone" test ! -e "$IC/notes/iCloud/구름"
+check "equal after delete" same
+
+printf 'twin' > "$IN/twin.md"; printf 'twin' > "$IC/inbox/twin.md"
+printf 'cloud append' > "$IC/inbox/20260101-SECRET-$H1.md"; printf 'bplist' > "$IC/inbox/.later.md.icloud"
+printf 'hidden' > "$IC/inbox/.hidden.md"
+old "$IN/twin.md" "$IC/inbox/"*.md "$IC/inbox/.later.md.icloud"
+printf 'fresh' > "$IC/inbox/fresh.md"
+check "import both" last run
+check "cloud counts" said 'icloud import: created=1 appended=1 waiting=2 errors=0'
+check "same name in both inboxes" is "$(grep -o '>twin<' "$FAKE_NOTES" | wc -l | tr -d ' ')" 2
+check "cloud text appended" grep -qF '<div>cloud append</div>' "$FAKE_NOTES"
+check "placeholder never imported" bash -c '! grep -q bplist "$1"' _ "$FAKE_NOTES"
+check "placeholder kept" test -f "$IC/inbox/.later.md.icloud"
+check "two in cloud .done" is "$(ls "$IC/inbox/.done" | wc -l | tr -d ' ')" 2
+rm "$IC/inbox/fresh.md"
+printf 'cloudonce' > "$IC/inbox/c.md"; old "$IC/inbox/c.md"; chmod 500 "$IC/inbox/.done"
+check "failed cloud move" code 1 "$NS" import
+chmod 700 "$IC/inbox/.done"
+check "cloud retry" code 0 "$NS" import
+check "cloud file imported once" is "$(grep -o '>cloudonce<' "$FAKE_NOTES" | wc -l | tr -d ' ')" 1
+"$NS" status > "$TMP/last"
+check "status shows iCloud" said 'icloud folder: on'
+check "status shows mirrored files" said "icloud mirrored files: $(find "$IC/notes" -type f | wc -l | tr -d ' ')"
+check "status shows pending" said 'icloud inbox pending: 1'
+
+db 'd.notes.push({id:"c2",name:"later",folder:"iCloud/A",modified:1000,body:"<div>later</div>"})'
+printf 'despite' > "$IN/despite.md"; old "$IN/despite.md"; chmod 500 "$IC/notes/iCloud/A"
+check "broken mirror reported" code 1 "$NS" run
+chmod 700 "$IC/notes/iCloud/A"
+check "export survives a broken mirror" test -f "$NOTES_SYNC_DIR/notes/iCloud/A/later-$(printf c2 | shasum | cut -c1-8).md"
+check "import survives a broken mirror" grep -qF '>despite<' "$FAKE_NOTES"
+"$NS" export >> "$TMP/out" 2>&1; n="$(files)"
+check "overlapping folders refused" code 1 env NOTES_SYNC_ICLOUD_DIR="$NOTES_SYNC_DIR/notes" "$NS" export
+check "relative folder refused" code 1 env NOTES_SYNC_ICLOUD_DIR="./x" "$NS" export
+check "same folder refused" code 1 env NOTES_SYNC_ICLOUD_DIR="$NOTES_SYNC_DIR" "$NS" export
+check "source intact" is "$(files)" "$n"
+for v in off ""; do
+  NOTES_SYNC_ICLOUD_DIR="$v" last export
+  check "disabled with '$v'" bash -c '! grep -q icloud "$1"' _ "$TMP/last"
+done
+NOTES_SYNC_ICLOUD_DIR="$TMP/none/NotesSync" last export
+check "missing iCloud Drive skipped" bash -c '! grep -q icloud "$1" && [ ! -e "$2" ]' _ "$TMP/last" "$TMP/none"
+(
+  unset NOTES_SYNC_ICLOUD_DIR
+  mkdir -p "$HOME/Library/Mobile Documents/com~apple~CloudDocs"
+  "$NS" export
+) >> "$TMP/out" 2>&1
+check "default folder" test -d "$HOME/Library/Mobile Documents/com~apple~CloudDocs/NotesSync/notes/iCloud"
+
 check "status" code 0 "$NS" status
 check "no titles in any output" bash -c '! grep -q SECRET "$1"' _ "$TMP/out"
 
@@ -122,6 +204,7 @@ check "install" code 0 bash "$ROOT/install.sh" --no-load
 check "install again" code 0 bash "$ROOT/install.sh" --no-load
 PL="$HOME/Library/LaunchAgents/com.kairose.notes-sync.plist"
 check "plist path" is "$(plutil -extract EnvironmentVariables.NOTES_SYNC_DIR raw "$PL")" "$NOTES_SYNC_DIR"
+check "plist iCloud path" is "$(plutil -extract EnvironmentVariables.NOTES_SYNC_ICLOUD_DIR raw "$PL")" "$NOTES_SYNC_ICLOUD_DIR"
 check "no placeholders left" bash -c '! grep -q __ "$1"' _ "$PL"
 check "existing notes kept" test -f "$NOTES_SYNC_DIR/notes/keep.md"
 check "installed copy runs" code 0 "$HOME/.local/share/notes-sync/bin/notes-sync" status
