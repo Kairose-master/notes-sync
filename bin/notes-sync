@@ -1,0 +1,140 @@
+#!/bin/bash
+# notes-sync: Apple Notes -> Markdown bridge. See README.md.
+set -u
+umask 077
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)" || exit 2
+export NOTES_SYNC_LIB="$HERE/lib"
+export NOTES_SYNC_DIR="${NOTES_SYNC_DIR:-$HOME/NotesSync}"
+TIMEOUT="${NOTES_SYNC_TIMEOUT:-600}"
+LABEL="com.kairose.notes-sync"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+LOG="$HOME/Library/Logs/notes-sync.log"
+LOCK="$NOTES_SYNC_DIR/.state/lock"
+CHILD=""
+LOCKED=0
+
+say() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
+
+usage() {
+  cat <<USAGE
+Usage: notes-sync <command>
+  export      export new and changed notes to Markdown
+  import      add files from the inbox to Notes
+  run         export, then import (called by launchd every 60 seconds)
+  status      show counts
+  install     install and start the launchd agent (--no-load: only write the plist)
+  uninstall   stop and remove the launchd agent (keeps all files)
+
+Environment: NOTES_SYNC_DIR (default ~/NotesSync), NOTES_SYNC_TIMEOUT (seconds, default 600)
+USAGE
+}
+
+cleanup() {
+  if [ -n "$CHILD" ]; then kill -KILL "$CHILD" 2>/dev/null; fi
+  if [ "$LOCKED" = 1 ]; then rm -rf "$LOCK"; fi
+}
+
+lock_is_stale() {
+  local pid
+  pid="$(cat "$LOCK/pid" 2>/dev/null)"
+  if [ -n "$pid" ]; then
+    # The PID may have been reused by another program.
+    case "$(ps -o command= -p "$pid" 2>/dev/null)" in *notes-sync*) return 1 ;; *) return 0 ;; esac
+  fi
+  # No PID yet: the owner may be between mkdir and writing it.
+  [ -n "$(find "$LOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ]
+}
+
+take_lock() {
+  mkdir -p "$NOTES_SYNC_DIR/.state" || return 1
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    lock_is_stale || return 1
+    say "lock: removed a stale lock"
+    mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null && rm -rf "$LOCK.stale.$$"
+    mkdir "$LOCK" 2>/dev/null || return 1
+  fi
+  LOCKED=1
+  echo $$ > "$LOCK/pid"
+}
+
+# Run the engine and kill it after TIMEOUT seconds.
+engine() {
+  local end=$((SECONDS + TIMEOUT)) code
+  /usr/bin/osascript -l JavaScript "$NOTES_SYNC_LIB/main.js" "$@" </dev/null &
+  CHILD=$!
+  while kill -0 "$CHILD" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$end" ]; then
+      kill -KILL "$CHILD" 2>/dev/null
+      wait "$CHILD" 2>/dev/null
+      CHILD=""
+      say "$1: ERROR timed out after ${TIMEOUT}s"
+      return 124
+    fi
+    sleep 0.1
+  done
+  wait "$CHILD"
+  code=$?
+  CHILD=""
+  return $code
+}
+
+rotate_log() {
+  local size
+  size="$(stat -f %z "$LOG" 2>/dev/null || echo 0)"
+  # launchd keeps the file open for appending, so truncate it in place.
+  if [ "$size" -gt 1048576 ]; then cp "$LOG" "$LOG.1" && : > "$LOG"; fi
+}
+
+xml_escape() {
+  local s="$1"
+  s="${s//&/&amp;}"; s="${s//</&lt;}"; s="${s//>/&gt;}"
+  printf '%s' "$s"
+}
+
+install_agent() {
+  local text try
+  text="$(cat "$HERE/launchd/$LABEL.plist.template")" || return 2
+  text="${text//__SCRIPT__/$(xml_escape "$HERE/bin/notes-sync")}"
+  text="${text//__SYNC_DIR__/$(xml_escape "$NOTES_SYNC_DIR")}"
+  text="${text//__HOME__/$(xml_escape "$HOME")}"
+  mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs" || return 2
+  printf '%s\n' "$text" > "$PLIST.tmp" && plutil -lint -s "$PLIST.tmp" && mv "$PLIST.tmp" "$PLIST" || return 2
+  chmod 644 "$PLIST"
+  echo "Wrote $PLIST"
+  if [ "${1:-}" = "--no-load" ]; then return 0; fi
+  launchctl bootout "gui/$UID/$LABEL" 2>/dev/null
+  for try in 1 2 3 4 5; do # bootout finishes asynchronously
+    if launchctl bootstrap "gui/$UID" "$PLIST" 2>/dev/null; then
+      echo "Agent started; it runs every 60 seconds. Log: $LOG"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Could not start the launchd agent" >&2
+  return 2
+}
+
+case "${1:-}" in
+  export|import|run)
+    case "$TIMEOUT" in ''|*[!0-9]*) echo "NOTES_SYNC_TIMEOUT must be a number" >&2; exit 2 ;; esac
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+    if ! take_lock; then
+      say "$1: skipped, another run is active or the lock cannot be created"
+      if [ "$1" = run ]; then exit 0; else exit 75; fi
+    fi
+    if [ "$1" = run ]; then rotate_log; fi
+    engine "$1"
+    exit $? ;;
+  status) engine status; exit $? ;;
+  install) install_agent "${2:-}"; exit $? ;;
+  uninstall)
+    launchctl bootout "gui/$UID/$LABEL" 2>/dev/null
+    rm -f "$PLIST"
+    echo "Agent removed. Files in $NOTES_SYNC_DIR were kept." ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 64 ;;
+esac

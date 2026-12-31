@@ -1,0 +1,14 @@
+NotesSync/
+/notes/
+/inbox/
+.state/
+state.json
+*.sqlite
+*.log
+.DS_Store
+# Syncthing configuration contains device IDs
+config.xml
+config.local*
+.stfolder/
+.stversions/
+test/.tmp/
