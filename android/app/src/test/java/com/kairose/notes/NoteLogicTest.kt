@@ -69,4 +69,11 @@ class NoteLogicTest {
         assertEquals(SaveAction.NewNote("👩\u200D💻"), NoteLogic.decideSave("👩", "👩\u200D💻", true))
         assertEquals("제목", NoteLogic.firstLine("\n ## 제목 \nx"))
     }
+
+    @Test
+    fun preview() {
+        assertEquals("우유 * 인용", NoteLogic.preview("회의", "# 회의\n\n- [x] **우유** \\*\n> 인용\n"))
+        assertEquals("첫 줄", NoteLogic.preview("다른 제목", "첫 줄"))
+        assertEquals(false, NoteLogic.isConflict(NoteLogic.inboxName("a.sync-conflict-b", null, Instant.EPOCH)))
+    }
 }

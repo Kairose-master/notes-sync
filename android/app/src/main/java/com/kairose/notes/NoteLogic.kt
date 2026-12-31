@@ -125,7 +125,20 @@ object NoteLogic {
             i += part.length
             count++
         }
-        return out.toString().trimEnd('.', ' ').ifEmpty { "Untitled" }
+        // A title must not make the file look like a conflict copy.
+        return out.toString().replace(CONFLICT, "-sync-conflict-").trimEnd('.', ' ').ifEmpty { "Untitled" }
+    }
+
+    fun timeStamp(time: Instant, zone: ZoneId = ZoneId.systemDefault()): String = stamp.format(time.atZone(zone))
+
+    /** The beginning of the text on one line, without the title and most Markdown signs. */
+    fun preview(title: String, body: String): String {
+        val lines = body.take(1000).split("\n").map { line ->
+            line.trim().replace(Regex("^(?:#{1,6}\\s+|>\\s?|[-*+]\\s+(?:\\[[ xX]]\\s+)?|```.*$)"), "")
+                .replace(Regex("\\*\\*|~~|`"), "").replace(Regex("\\\\(?=[!-/:-@\\[-`{-~])"), "").trim()
+        }.filter { it.isNotEmpty() }
+        val rest = if (lines.firstOrNull() == title.trim()) lines.drop(1) else lines
+        return rest.joinToString(" ").take(140)
     }
 
     fun firstLine(text: String): String =
@@ -137,7 +150,7 @@ object NoteLogic {
      * never overwrite each other. A hash at the end means "append".
      */
     fun inboxName(title: String, hash: String?, time: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
-        val base = stamp.format(time.atZone(zone)) + "-" + sanitize(title)
+        val base = timeStamp(time, zone) + "-" + sanitize(title)
         if (hash != null) return "$base-$hash.md"
         // A title such as "Meeting-20261231" would look like a hash.
         return if (hashAtEnd.containsMatchIn(base)) "${base}_.md" else "$base.md"

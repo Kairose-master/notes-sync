@@ -137,6 +137,12 @@ printf 'edited on the phone' > "$C1"; printf 'stray' > "$IC/notes/stray.md"; tou
 ln -s "$NOTES_SYNC_DIR/notes" "$IC/notes/link"
 check "mirror repairs" last export
 rm -f "$IC/notes/.DS_Store"
+# The edited text is kept beside the note, and the stray file in the archive.
+check "repair counts" said 'copied=1 unchanged=5 removed=1 waiting=0 errors=0 conflicts=1 archived=1'
+CC="$(find "$IC/notes" -name '*.sync-conflict-*-icloud.md')"
+check "iCloud edit kept" is "$(cat "$CC")" 'edited on the phone'
+check "stray file archived" is "$(cat "$IC/.conflicts-resolved"/*/stray.md)" stray
+rm -r "$CC" "$IC/.conflicts-resolved"
 check "repaired" same
 check "link target untouched" test -n "$(ls "$NOTES_SYNC_DIR/notes")"
 rm "$C1"; EV="$(dirname "$C1")/.$(basename "$C1").icloud"; printf 'bplist' > "$EV"
@@ -194,6 +200,94 @@ check "missing iCloud Drive skipped" bash -c '! grep -q icloud "$1" && [ ! -e "$
   "$NS" export
 ) >> "$TMP/out" 2>&1
 check "default folder" test -d "$HOME/Library/Mobile Documents/com~apple~CloudDocs/NotesSync/notes/iCloud"
+
+# ---------- conflicts ----------
+N="$NOTES_SYNC_DIR/notes"; AR="$NOTES_SYNC_DIR/.conflicts-resolved"; rm -rf "$IC" "$NOTES_SYNC_DIR/.state/icloud.json"
+rm -f "$IN"/*.md "$IN"/*.txt
+db 'd.notes=["k1","k2","k3","k4"].map(id=>({id,name:"SECRET "+id,folder:"iCloud/"+id,modified:1000,body:"<div>"+id+" body</div>"}))'
+check "conflict setup" last export
+code8() { printf "$1" | shasum | cut -c1-8; }
+S=".sync-conflict-20260101-101010-ABCDEFG.md"
+K1="iCloud/k1/SECRET k1-$(code8 k1)"; K2="iCloud/k2/SECRET k2-$(code8 k2)"; K3="iCloud/k3/SECRET k3-$(code8 k3)"; K4="iCloud/k4/SECRET k4-$(code8 k4)"
+
+# Inbox: a new note for each conflict copy, never an addition.
+printf '회의 메모\nfirst' > "$IN/m.md"; printf '회의 메모\nsecond' > "$IN/m$S"
+printf 'added' > "$IN/a-$(code8 k1).md"; printf 'other addition' > "$IN/a-$(code8 k1)$S"
+{ cat "$N/$K1.md"; echo 'edited copy'; } > "$IC/inbox/b-$(code8 k1)$S"
+old "$IN"/*.md "$IC/inbox/"*.md
+check "import conflicts" last import
+check "local conflict counts" said ' import: created=3 appended=1 waiting=0 errors=0 conflicts=2'
+check "cloud conflict counts" said 'icloud import: created=1 appended=0 waiting=0 errors=0 conflicts=1'
+check "conflict copy marked" grep -qF '<h1>회의 메모 (충돌 사본)</h1></div>\n<div>second' "$FAKE_NOTES"
+check "normal copy not marked" grep -qF '<h1>회의 메모</h1></div>\n<div>first' "$FAKE_NOTES"
+check "hashed conflict is a new note" grep -qF '<h1>other addition (충돌 사본)</h1>' "$FAKE_NOTES"
+check "header conflict is a new note" grep -qF '<div>edited copy</div>' "$FAKE_NOTES"
+check "target got only the addition" grep -qF '"body":"<div>k1 body</div><div>added</div>"' "$FAKE_NOTES"
+check "no conflicts left in inbox" is "$(ls "$IN" "$IC/inbox" | grep -c sync-conflict)" 0
+
+# notes/: pruning and state recovery leave conflict copies alone, and they are mirrored.
+printf 'alt1' > "$N/$K1$S"; printf 'alt2' > "$N/$K2$S"; printf 'alt3' > "$N/$K3$S"
+check "mirror conflict copies" last export
+check "conflict copies mirrored" same
+check "again" last export
+check "conflict copies stable" said 'copied=0 '
+"$NS" status > "$TMP/last"
+check "status counts conflicts" said 'conflicts in notes: 3'
+check "status counts iCloud conflicts" said 'icloud conflicts in notes: 3'
+db 'd.notes=d.notes.filter(n=>n.id!="k1"); d.notes.find(n=>n.id=="k3").name="SECRET moved"; d.notes.find(n=>n.id=="k3").folder="iCloud/new"'
+check "delete and move notes" last export
+check "note deleted" test ! -e "$N/$K1.md"
+check "conflict of a deleted note kept" is "$(cat "$N/$K1$S")$(cat "$IC/notes/$K1$S")" alt1alt1
+check "conflict of a moved note kept" is "$(cat "$N/$K3$S")$(cat "$IC/notes/$K3$S")" alt3alt3
+echo broken > "$NOTES_SYNC_DIR/.state/state.json"
+check "state loss" last export
+check "conflicts survive state loss" is "$(find "$N" -name '*sync-conflict*' | wc -l | tr -d ' ')" 3
+
+# Resolved in the iPhone app: the source follows. Merely missing: copied again.
+mkdir -p "$IC/.conflicts-resolved/1"; mv "$IC/notes/$K1$S" "$IC/.conflicts-resolved/1/"; rm "$IC/notes/$K2$S"
+check "resolved in iCloud" last export
+check "resolved source archived" is "$(cat "$AR"/*/"$(basename "$K1$S")")" alt1
+check "resolved copy not mirrored again" test ! -e "$IC/notes/$K1$S"
+check "missing copy mirrored again" is "$(cat "$IC/notes/$K2$S")" alt2
+# Resolved on Android: the iCloud copy is archived, not deleted.
+mkdir -p "$AR/2"; mv "$N/$K3$S" "$AR/2/"
+check "resolved on Android" last export
+check "iCloud copy archived" is "$(cat "$IC/.conflicts-resolved"/*/"$(basename "$K3$S")")" alt3
+# Resolved nowhere, and changed in iCloud after its source went: the only copy stays.
+printf 'alt2 edited' > "$IC/notes/$K2$S"; mv "$N/$K2$S" "$AR/2/"
+check "edited conflict copy" last export
+check "edited conflict copy again" last export
+check "edited conflict copy kept" is "$(cat "$IC/notes/$K2$S")" 'alt2 edited'
+
+# A note changed on both sides: both texts survive.
+printf 'phone text' > "$IC/notes/$K4.md"
+db 'const n=d.notes.find(n=>n.id=="k4"); n.modified=2000; n.body="<div>mac text</div>"'
+check "changed on both sides" last export
+check "one conflict" said 'conflicts=1'
+check "mac text in place" grep -q 'mac text' "$IC/notes/$K4.md"
+check "phone text beside it" is "$(cat "$IC/notes/$K4".sync-conflict-*-icloud.md)" 'phone text'
+check "mirror after conflict" last export
+check "no second conflict" said 'copied=0 '
+check "still one conflict copy" is "$(ls "$IC/notes/iCloud/k4" | grep -c sync-conflict)" 1
+# Same size and an old date, so only the hash shows the edit.
+E="$IC/notes/$K4.md"; tr m M < "$E" > "$TMP/e"; cp "$TMP/e" "$E"; old "$E"
+db 'd.notes.find(n=>n.id=="k4").modified=3000; d.notes.find(n=>n.id=="k4").body="<div>newer</div>"'
+sleep 1
+check "same-size edit" last export
+check "same-size edit kept" is "$(grep -l 'Mac text' "$IC/notes/iCloud/k4/"*sync-conflict* | wc -l | tr -d ' ')" 1
+# Changed in iCloud, deleted in Notes.
+printf 'last words' > "$E"
+db 'd.notes=d.notes.filter(n=>n.id!="k4")'
+check "deleted after an iCloud edit" last export
+check "source is gone" test ! -e "$N/$K4.md"
+check "edited text kept" grep -q 'last words' "$IC/notes/iCloud/k4/"*sync-conflict*
+# State from v0.1.0 has no hashes: an equal copy is adopted without a conflict.
+printf '{"at":"x","count":{"copied":0,"unchanged":0,"waiting":0,"errors":0}}' > "$NOTES_SYNC_DIR/.state/icloud.json"
+check "old state" last export
+check "old state adopts copies" said 'copied=0 '
+check "old state makes no conflicts" said 'errors=0 conflicts=0 archived=0'
+"$NS" status > "$TMP/last"
+check "status counts archive" said 'icloud conflicts archived: 2'
 
 check "status" code 0 "$NS" status
 check "no titles in any output" bash -c '! grep -q SECRET "$1"' _ "$TMP/out"

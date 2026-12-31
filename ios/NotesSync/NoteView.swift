@@ -43,7 +43,7 @@ struct NoteView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("Edit", systemImage: "pencil") { editing = note }.disabled(note?.body == nil) }
         .sheet(item: $editing) { EditorView(note: $0, original: $0.body ?? "") }
-        .task {
+        .task(id: listed?.id) {
             guard let listed, listed.body == nil else { return }
             do { loaded = try await store.load(listed) } catch { failure = error.localizedDescription }
         }
@@ -109,7 +109,11 @@ struct EditorView: View {
             } message: { Text($0) }
         }
         .interactiveDismissDisabled(text != original || saving)
-        .onAppear { if note == nil { focused = true } }
+        .onAppear {
+            store.openEditors += 1
+            if note == nil { focused = true }
+        }
+        .onDisappear { store.openEditors -= 1 }
     }
 
     private func save() {

@@ -109,6 +109,8 @@ enum NoteLogic {
             out.append(character)
         }
         while let last = out.last, last == "." || last == " " { out.removeLast() }
+        // A title must not make the file look like a conflict copy.
+        out = out.replacingOccurrences(of: ".sync-conflict-", with: "-sync-conflict-")
         return out.isEmpty ? "Untitled" : out
     }
 
@@ -117,14 +119,31 @@ enum NoteLogic {
         return line.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "^#{1,6}\\s+", with: "", options: .regularExpression)
     }
 
-    /// The time stamp keeps names unique, so that two additions to one note
-    /// never overwrite each other. A hash at the end means "append".
-    static func inboxName(title: String, hash: String?, date: Date, timeZone: TimeZone = .current) -> String {
+    static func timeStamp(_ date: Date, timeZone: TimeZone = .current) -> String {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.timeZone = timeZone
         format.dateFormat = "yyyyMMdd-HHmmssSSS"
-        let base = format.string(from: date) + "-" + sanitize(title)
+        return format.string(from: date)
+    }
+
+    /// The beginning of the text on one line, without the title and most Markdown signs.
+    static func preview(title: String, body: String) -> String {
+        var lines = body.prefix(1000).components(separatedBy: "\n").map { line in
+            line.trimmingCharacters(in: .whitespaces)
+                .replacingOccurrences(of: "^(?:#{1,6}\\s+|>\\s?|[-*+]\\s+(?:\\[[ xX]\\]\\s+)?|```.*$)", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\*\\*|~~|`", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\\\(?=[!-/:-@\\[-`{-~])", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+        }.filter { !$0.isEmpty }
+        if lines.first == title.trimmingCharacters(in: .whitespaces) { lines.removeFirst() }
+        return String(lines.joined(separator: " ").prefix(140))
+    }
+
+    /// The time stamp keeps names unique, so that two additions to one note
+    /// never overwrite each other. A hash at the end means "append".
+    static func inboxName(title: String, hash: String?, date: Date, timeZone: TimeZone = .current) -> String {
+        let base = timeStamp(date, timeZone: timeZone) + "-" + sanitize(title)
         if let hash { return "\(base)-\(hash).md" }
         // A title such as "Meeting-20261231" would look like a hash.
         let ambiguous = self.hash(fromName: base + ".md") != nil

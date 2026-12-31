@@ -4,10 +4,13 @@ enum Route: Hashable {
     case folder([String])
     case note(String)
     case conflicts
+    case resolve(String)
 }
 
 struct BrowserView: View {
+    @EnvironmentObject private var store: NotesStore
     @State private var path: [Route] = []
+    @State private var composing = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -15,10 +18,21 @@ struct BrowserView: View {
                 .navigationDestination(for: Route.self) { route in
                     switch route {
                     case .folder(let folder): FolderView(folder: folder)
-                    case .note(let id): NoteView(id: id)
+                    case .note(let id): NoteView(id: id).id(id)
                     case .conflicts: ConflictsView()
+                    case .resolve(let id): ResolveView(id: id)
                     }
                 }
+        }
+        .sheet(isPresented: $composing) { EditorView(note: nil, original: "") }
+        .onChange(of: store.link, initial: true) { _, link in
+            if link != nil && store.openEditors > 0 { store.link = nil; return }
+            switch link {
+            case .new: composing = true
+            case .note(let id): path = [.note(id)]
+            case nil: return
+            }
+            store.link = nil
         }
     }
 }
@@ -27,7 +41,8 @@ struct FolderView: View {
     @EnvironmentObject private var store: NotesStore
     let folder: [String]
     @State private var query = ""
-    @State private var results: [Note] = []
+    @State private var results: [SearchResult] = []
+    @State private var filter: [String] = []
     @State private var searched = ""
     @State private var picking = false
     @State private var composing = false
@@ -44,7 +59,8 @@ struct FolderView: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         List {
             if trimmed.isEmpty { browse } else {
-                ForEach(results) { NoteRow(note: $0, showFolder: true) }
+                folderFilter
+                ForEach(results) { NoteRow(note: $0.note, showFolder: true, hit: $0.hit) }
             }
         }
         .overlay {
@@ -58,7 +74,7 @@ struct FolderView: View {
         .navigationBarTitleDisplayMode(folder.isEmpty ? .large : .inline)
         .searchable(text: $query, prompt: Text("Search titles and text"))
         .refreshable { await store.refresh() }
-        .task(id: SearchKey(query: trimmed, notes: trimmed.isEmpty ? [] : store.notes)) { await search(trimmed) }
+        .task(id: SearchKey(query: trimmed, folder: filter, notes: trimmed.isEmpty ? [] : store.notes)) { await search(trimmed) }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("New note", systemImage: "square.and.pencil") { composing = true }
@@ -80,7 +96,7 @@ struct FolderView: View {
         if !folder.isEmpty {
             Text(folder.joined(separator: " › ")).font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
         }
-        let conflicts = store.notes.filter(\.isConflict).count
+        let conflicts = store.conflicts.count
         if folder.isEmpty && conflicts > 0 {
             NavigationLink(value: Route.conflicts) {
                 Label("Sync conflicts", systemImage: "exclamationmark.triangle").badge(conflicts)
@@ -102,15 +118,41 @@ struct FolderView: View {
         }
     }
 
-    private struct SearchKey: Equatable { let query: String; let notes: [Note] }
+    private var folderFilter: some View {
+        Menu {
+            Picker("Folder", selection: $filter) {
+                Text("All folders").tag([String]())
+                ForEach(TextSearch.folders(store.notes.map(\.folder)), id: \.self) { Text($0.joined(separator: " › ")).tag($0) }
+            }
+        } label: {
+            HStack {
+                Label(filter.isEmpty ? String(localized: "All folders") : filter.joined(separator: " › "), systemImage: "folder").lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.caption).accessibilityHidden(true)
+            }
+        }
+    }
+
+    private struct SearchResult: Identifiable, Sendable {
+        let note: Note
+        let hit: TextSearch.Hit
+        var id: String { note.id }
+    }
+    private struct SearchKey: Equatable { let query: String; let folder: [String]; let notes: [Note] }
 
     private func search(_ text: String) async {
         guard !text.isEmpty else { results = []; searched = ""; return }
         do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-        let notes = store.notes
-        let found = await Task.detached {
-            notes.filter { $0.title.localizedStandardContains(text) || ($0.body?.localizedStandardContains(text) ?? false) }
-        }.value
+        let notes = store.notes, folder = filter
+        let task = Task.detached { () -> [SearchResult] in
+            let terms = TextSearch.terms(text)
+            var found: [SearchResult] = []
+            for note in notes where note.folder.starts(with: folder) {
+                if Task.isCancelled { return [] }
+                if let hit = TextSearch.search(title: note.title, body: note.body ?? "", terms: terms) { found.append(.init(note: note, hit: hit)) }
+            }
+            return found
+        }
+        let found = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         if !Task.isCancelled { results = found; searched = text }
     }
 }
@@ -135,14 +177,21 @@ struct StatusRows: View {
 struct NoteRow: View {
     let note: Note
     let showFolder: Bool
+    var hit: TextSearch.Hit?
+
+    private var title: Text {
+        if note.title.isEmpty { return Text("Untitled") }
+        return hit.map { Text(highlighted($0.title, $0.titleRanges)) } ?? Text(note.title)
+    }
 
     var body: some View {
         NavigationLink(value: Route.note(note.id)) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Text(note.title.isEmpty ? String(localized: "Untitled") : note.title).font(.headline).lineLimit(1)
+                    title.font(.headline).lineLimit(1)
                     if note.body == nil { Image(systemName: "icloud.and.arrow.down").foregroundStyle(.secondary).accessibilityLabel("Not downloaded") }
                 }
+                if let hit, !hit.snippet.isEmpty { Text(highlighted(hit.snippet, hit.snippetRanges)).font(.subheadline).lineLimit(2) }
                 HStack(spacing: 6) {
                     if note.modified != .distantPast { Text(note.modified, format: .dateTime.year().month().day()) }
                     if note.isConflict { Text("Conflict").foregroundStyle(.orange) }
@@ -154,17 +203,18 @@ struct NoteRow: View {
     }
 }
 
-struct ConflictsView: View {
-    @EnvironmentObject private var store: NotesStore
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(store.notes.filter(\.isConflict)) { NoteRow(note: $0, showFolder: true) }
-            } footer: {
-                Text("Syncthing keeps these copies when two devices change the same file. The note in its folder is the current one.")
-            }
-        }
-        .navigationTitle("Sync conflicts")
+/// The ranges are UTF-16 positions, as TextSearch returns them.
+private func highlighted(_ text: String, _ ranges: [Range<Int>]) -> AttributedString {
+    let units = Array(text.utf16)
+    var out = AttributedString(), at = 0
+    func part(_ range: Range<Int>) -> AttributedString { AttributedString(String(decoding: units[range], as: UTF16.self)) }
+    for range in ranges {
+        out += part(at..<range.lowerBound)
+        var match = part(range)
+        match.backgroundColor = .accentColor.opacity(0.25)
+        match.inlinePresentationIntent = .stronglyEmphasized
+        out += match
+        at = range.upperBound
     }
+    return out + part(at..<units.count)
 }

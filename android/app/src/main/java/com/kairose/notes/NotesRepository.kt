@@ -19,12 +19,17 @@ data class Note(
     val size: Long,
     /** Text without the header, or null if it is not read yet. */
     val body: String? = null,
+    /** The folder that holds the file; needed to move it. */
+    val parentId: String = "",
+    /** Files in inbox/ have an id that starts with "/inbox/". */
+    val inInbox: Boolean = false,
 ) {
     val hash: String? get() = NoteLogic.hashFromName(fileName)
     val isConflict: Boolean get() = NoteLogic.isConflict(fileName)
 }
 
-data class Listing(val notes: List<Note>, val pending: Int, val hasNotesFolder: Boolean)
+/** [inbox] has only the conflict copies in inbox/ and the files that they belong to. */
+data class Listing(val notes: List<Note>, val pending: Int, val hasNotesFolder: Boolean, val inbox: List<Note>)
 
 /** All file access, through the Storage Access Framework. Calls block, so run them off the main thread. */
 class NotesRepository(private val resolver: ContentResolver) {
@@ -66,8 +71,13 @@ class NotesRepository(private val resolver: ContentResolver) {
         val inbox = top.folder("inbox")
         val notes = ArrayList<Note>()
         if (root != null) walk(tree, root.id, emptyList(), known, notes)
-        val pending = if (inbox == null) 0 else children(tree, inbox.id).count { !it.isFolder && NoteLogic.isNoteFile(it.name) }
-        return Listing(sort(notes), pending, root != null)
+        val waiting = if (inbox == null) emptyList() else children(tree, inbox.id).filter { !it.isFolder && NoteLogic.isNoteFile(it.name) }
+        val copies = waiting.filter { NoteLogic.isConflict(it.name) }
+        val names = copies.mapTo(HashSet()) { it.name }.apply { copies.mapTo(this) { ConflictLogic.originalName(it.name) } }
+        val sides = waiting.filter { it.name in names }.map {
+            Note("/inbox/" + it.name, it.id, emptyList(), it.name, NoteLogic.titleFromName(it.name), it.modified, it.modified, it.size, null, inbox!!.id, true)
+        }
+        return Listing(sort(notes), waiting.size, root != null, sides)
     }
 
     private fun walk(tree: Uri, documentId: String, folder: List<String>, known: Map<String, Note>, out: MutableList<Note>) {
@@ -84,7 +94,7 @@ class NotesRepository(private val resolver: ContentResolver) {
             if (old != null && same) {
                 out.add(old)
             } else {
-                out.add(Note(id, entry.id, folder, entry.name, NoteLogic.titleFromName(entry.name), entry.modified, entry.modified, entry.size))
+                out.add(Note(id, entry.id, folder, entry.name, NoteLogic.titleFromName(entry.name), entry.modified, entry.modified, entry.size, null, documentId))
             }
         }
     }
@@ -106,13 +116,7 @@ class NotesRepository(private val resolver: ContentResolver) {
     /** Writes a new inbox file. Existing files are never replaced. */
     fun send(tree: Uri, text: String, title: String, hash: String?) {
         val name = NoteLogic.inboxName(title, hash, Instant.now())
-        val existing = top(tree).folder("inbox")
-        val inbox: Uri = if (existing != null) {
-            DocumentsContract.buildDocumentUriUsingTree(tree, existing.id)
-        } else {
-            val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            DocumentsContract.createDocument(resolver, root, Document.MIME_TYPE_DIR, "inbox") ?: throw IOException("Cannot create the inbox")
-        }
+        val inbox = topFolder(tree, "inbox")
         // With a text type, some Android versions would add a second extension.
         val file = DocumentsContract.createDocument(resolver, inbox, "application/octet-stream", name)
             ?: throw IOException("Cannot create the file")
@@ -125,6 +129,63 @@ class NotesRepository(private val resolver: ContentResolver) {
             runCatching { DocumentsContract.deleteDocument(resolver, file) }
             throw e
         }
+    }
+
+    private fun document(tree: Uri, id: String): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+
+    private fun topFolder(tree: Uri, name: String): Uri {
+        val existing = top(tree).folder(name)
+        if (existing != null) return document(tree, existing.id)
+        val root = document(tree, DocumentsContract.getTreeDocumentId(tree))
+        return DocumentsContract.createDocument(resolver, root, Document.MIME_TYPE_DIR, name) ?: throw IOException("Cannot create a folder")
+    }
+
+    /**
+     * Carries out a decision about a conflict. The chosen text is saved first;
+     * only then are files moved to the archive. If the copy is already gone, the
+     * Mac or another device dealt with it, so only text typed here is still sent.
+     */
+    fun resolve(tree: Uri, conflict: Conflict, plan: ConflictLogic.Plan, typed: Boolean) {
+        val present = children(tree, conflict.copy.parentId).any { it.id == conflict.copy.documentId }
+        if (!present && !typed) throw IOException("The conflict copy is gone")
+        if (plan.text != null) send(tree, plan.text, NoteLogic.firstLine(plan.text), null)
+        archive(tree, conflict.copy)
+        val original = conflict.original
+        if (plan.archiveOriginal && original != null) archive(tree, original)
+    }
+
+    /** Moves a file into a new folder .conflicts-resolved/<time>/, where the bridge and the apps ignore it. */
+    private fun archive(tree: Uri, note: Note) {
+        val source = document(tree, note.documentId)
+        // The Mac may have imported it, or another device resolved it, in the meantime.
+        if (children(tree, note.parentId).none { it.id == note.documentId }) return
+        val parent = topFolder(tree, ARCHIVE)
+        val folder = DocumentsContract.createDocument(resolver, parent, Document.MIME_TYPE_DIR, NoteLogic.timeStamp(Instant.now()))
+            ?: throw IOException("Cannot create a folder")
+        val moved = try {
+            DocumentsContract.moveDocument(resolver, source, document(tree, note.parentId), folder)
+        } catch (e: Exception) {
+            null
+        }
+        if (moved != null) return
+        // This storage cannot move files: copy, compare every byte, and only then remove the source.
+        if (children(tree, note.parentId).none { it.id == note.documentId }) return
+        val data = bytes(source)
+        val copy = DocumentsContract.createDocument(resolver, folder, "application/octet-stream", note.fileName)
+            ?: throw IOException("Cannot create the file")
+        val stream = resolver.openOutputStream(copy, "w") ?: throw IOException("Cannot write the file")
+        stream.use { it.write(data) }
+        if (!bytes(copy).contentEquals(data) || !bytes(source).contentEquals(data)) throw IOException("The copy is not complete")
+        if (!DocumentsContract.deleteDocument(resolver, source)) throw IOException("Cannot move the file")
+    }
+
+    private fun bytes(uri: Uri): ByteArray {
+        val stream = resolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
+        return stream.use { it.readBytes() }
+    }
+
+    private companion object {
+        const val ARCHIVE = ".conflicts-resolved"
     }
 
     private fun displayName(uri: Uri): String? {

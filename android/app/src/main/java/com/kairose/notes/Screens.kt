@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
@@ -29,11 +30,13 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,18 +61,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.text.Collator
 import java.text.DateFormat
-import java.text.Normalizer
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-private const val SEPARATOR = " › "
+internal const val SEPARATOR = " › "
 
 @Composable
 fun WelcomeScreen(onPick: () -> Unit) {
@@ -89,29 +96,35 @@ fun WelcomeScreen(onPick: () -> Unit) {
 }
 
 @Composable
-private fun BackButton(onClick: () -> Unit) {
+internal fun BackButton(onClick: () -> Unit) {
     IconButton(onClick = onClick) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
 }
 
 @Composable
-private fun Title(text: String) {
+internal fun Title(text: String) {
     Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
 fun FolderScreen(model: MainViewModel, path: List<String>, onPick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<Note>?>(null) }
+    var results by remember { mutableStateOf<List<Pair<Note, TextSearch.Hit>>?>(null) }
     val query = model.query.trim()
     val notes = model.notes
-    LaunchedEffect(query, notes) {
+    val filter = model.searchFolder
+    val folders = remember(notes) { TextSearch.folders(notes.map { it.folder }) }
+    LaunchedEffect(query, notes, filter) {
         if (query.isEmpty()) {
             results = null
         } else {
             delay(200)
-            val text = Normalizer.normalize(query, Normalizer.Form.NFC)
             results = withContext(Dispatchers.Default) {
-                notes.filter { it.title.contains(text, ignoreCase = true) || it.body.orEmpty().contains(text, ignoreCase = true) }
+                val terms = TextSearch.terms(query)
+                notes.mapNotNull { note ->
+                    ensureActive()
+                    if (!TextSearch.inFolder(note.folder, filter)) return@mapNotNull null
+                    TextSearch.search(note.title, note.body.orEmpty(), terms)?.let { Pair(note, it) }
+                }
             }
         }
     }
@@ -161,6 +174,7 @@ fun FolderScreen(model: MainViewModel, path: List<String>, onPick: () -> Unit) {
                 singleLine = true,
                 shape = MaterialTheme.shapes.extraLarge,
             )
+            if (query.isNotEmpty()) FolderFilter(folders, filter) { model.searchFolder = it }
             PullToRefreshBox(isRefreshing = model.loading, onRefresh = { model.refresh() }, modifier = Modifier.fillMaxSize()) {
                 // The space at the end keeps the last note clear of the button.
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -169,8 +183,8 @@ fun FolderScreen(model: MainViewModel, path: List<String>, onPick: () -> Unit) {
                     } else {
                         val found = results
                         if (found != null && found.isEmpty()) item { Notice(stringResource(R.string.no_results)) }
-                        items(found.orEmpty(), key = { it.id }) { note ->
-                            NoteRow(note, showFolder = true) { model.open(Screen.Reader(note.id)) }
+                        items(found.orEmpty(), key = { it.first.id }) { (note, hit) ->
+                            NoteRow(note, showFolder = true, hit = hit) { model.open(Screen.Reader(note.id)) }
                         }
                     }
                 }
@@ -185,13 +199,13 @@ private fun LazyListScope.browse(model: MainViewModel, path: List<String>) {
     if (model.pending > 0) item { Notice(stringResource(R.string.pending, model.pending), MaterialTheme.colorScheme.primary) }
     if (path.isNotEmpty()) item { Notice(path.joinToString(SEPARATOR)) }
 
-    val conflicts = model.notes.count { it.isConflict }
+    val conflicts = model.conflicts.size
     if (path.isEmpty() && conflicts > 0) {
         item {
             ListItem(
                 headlineContent = { Text(stringResource(R.string.conflicts)) },
                 leadingContent = { Icon(Icons.Filled.Warning, null, tint = MaterialTheme.colorScheme.error) },
-                trailingContent = { Text(conflicts.toString()) },
+                trailingContent = { Badge { Text(conflicts.toString()) } },
                 modifier = Modifier.clickable { model.open(Screen.Conflicts) },
             )
         }
@@ -228,7 +242,7 @@ private fun LazyListScope.browse(model: MainViewModel, path: List<String>) {
 }
 
 @Composable
-private fun Notice(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+internal fun Notice(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Text(
         text,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -248,7 +262,7 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun NoteRow(note: Note, showFolder: Boolean, onClick: () -> Unit) {
+private fun NoteRow(note: Note, showFolder: Boolean, hit: TextSearch.Hit? = null, onClick: () -> Unit) {
     val untitled = stringResource(R.string.untitled)
     val conflict = stringResource(R.string.conflict)
     val details = listOfNotNull(
@@ -257,24 +271,56 @@ private fun NoteRow(note: Note, showFolder: Boolean, onClick: () -> Unit) {
         if (showFolder && note.folder.isNotEmpty()) note.folder.joinToString(SEPARATOR) else null,
     ).joinToString("  ·  ")
     ListItem(
-        headlineContent = { Title(note.title.ifBlank { untitled }) },
-        supportingContent = { Title(details) },
+        headlineContent = {
+            if (hit == null || hit.title.isBlank()) Title(note.title.ifBlank { untitled })
+            else Text(highlighted(hit.title, hit.titleSpans), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        supportingContent = {
+            Column {
+                if (hit != null && hit.snippet.isNotBlank()) {
+                    Text(highlighted(hit.snippet, hit.snippetSpans), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Title(details)
+            }
+        },
         modifier = Modifier.clickable(onClick = onClick),
     )
 }
 
 @Composable
-fun ConflictsScreen(model: MainViewModel) {
-    val conflicts = model.notes.filter { it.isConflict }
-    Scaffold(
-        topBar = {
-            TopAppBar(title = { Title(stringResource(R.string.conflicts)) }, navigationIcon = { BackButton { model.back() } })
-        },
-    ) { padding ->
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-            item { Notice(stringResource(R.string.conflicts_text)) }
-            items(conflicts, key = { it.id }) { note ->
-                NoteRow(note, showFolder = true) { model.open(Screen.Reader(note.id)) }
+private fun highlighted(text: String, spans: List<TextSearch.Span>): AnnotatedString {
+    val style = SpanStyle(
+        color = MaterialTheme.colorScheme.onPrimaryContainer,
+        background = MaterialTheme.colorScheme.primaryContainer,
+        fontWeight = FontWeight.Bold,
+    )
+    return buildAnnotatedString {
+        append(text)
+        for (span in spans) addStyle(style, span.start, span.end)
+    }
+}
+
+@Composable
+private fun FolderFilter(folders: List<List<String>>, selected: List<String>, onSelect: (List<String>) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val all = stringResource(R.string.all_folders)
+    Box(Modifier.padding(horizontal = 16.dp)) {
+        FilterChip(
+            selected = selected.isNotEmpty(),
+            onClick = { open = true },
+            label = { Title(if (selected.isEmpty()) all else selected.joinToString(SEPARATOR)) },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_folder), null) },
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (folder in listOf(emptyList<String>()) + folders) {
+                DropdownMenuItem(
+                    text = { Text(if (folder.isEmpty()) all else folder.joinToString(SEPARATOR)) },
+                    onClick = {
+                        open = false
+                        onSelect(folder)
+                    },
+                )
             }
         }
     }

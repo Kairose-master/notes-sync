@@ -1,4 +1,5 @@
 import SwiftUI
+import WidgetKit
 
 @MainActor
 final class NotesStore: ObservableObject {
@@ -6,11 +7,16 @@ final class NotesStore: ObservableObject {
 
     @Published private(set) var root: URL?
     @Published private(set) var notes: [Note] = []
+    @Published private(set) var conflicts: [Conflict] = []
     @Published private(set) var pending = 0
     @Published private(set) var waiting = 0
     @Published private(set) var missingNotesFolder = false
     @Published private(set) var loading = false
     @Published var error: String?
+    /// A tap in the widget that was not followed yet.
+    @Published var link: DeepLink?
+    /// Editors on screen. Following a link would close them and lose their text.
+    var openEditors = 0
 
     private static let bookmarkKey = "folderBookmark"
     private var refreshAgain = false
@@ -41,7 +47,7 @@ final class NotesStore: ObservableObject {
         }
         root?.stopAccessingSecurityScopedResource()
         root = url
-        notes = []; pending = 0; waiting = 0; missingNotesFolder = false; error = nil
+        notes = []; conflicts = []; pending = 0; waiting = 0; missingNotesFolder = false; error = nil
         Task { await refresh() }
     }
 
@@ -58,14 +64,44 @@ final class NotesStore: ObservableObject {
                 let scan = try await background { try NotesFolder(root: root).scan(previous: old) }
                 guard root == self.root else { refreshAgain = true; continue }
                 if notes != scan.notes { notes = scan.notes }
+                if conflicts != scan.conflicts { conflicts = scan.conflicts }
                 pending = scan.pending
                 waiting = scan.waiting
                 missingNotesFolder = !scan.hasNotesFolder
                 error = nil
+                await publishRecent()
             } catch {
                 self.error = error.localizedDescription
             }
         } while refreshAgain
+    }
+
+    /// Leaves the latest notes for the widget. Does nothing without the App Group.
+    private func publishRecent() async {
+        guard let file = RecentNotes.file else { return }
+        let latest = notes.lazy.filter { !$0.isConflict }.prefix(RecentNotes.limit)
+        let recent = RecentNotes(items: latest.map {
+            .init(id: $0.id, title: $0.title, preview: NoteLogic.preview(title: $0.title, body: $0.body ?? ""), modified: $0.modified)
+        })
+        let changed = try? await background {
+            if RecentNotes.read(from: file) == recent { return false }
+            try recent.write(to: file)
+            return true
+        }
+        if changed == true { WidgetCenter.shared.reloadAllTimelines() }
+    }
+
+    /// Returns whether a new note was sent to the Mac.
+    func resolve(_ conflict: Conflict, _ choice: ConflictLogic.Choice) async throws -> Bool {
+        guard let root else { throw CocoaError(.fileNoSuchFile) }
+        do {
+            let sent = try await background { try NotesFolder(root: root).resolve(conflict, choice) }
+            await refresh()
+            return sent
+        } catch {
+            await refresh()
+            throw error
+        }
     }
 
     func load(_ note: Note) async throws -> Note {

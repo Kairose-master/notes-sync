@@ -17,6 +17,7 @@ struct RootView: View {
         Group {
             if store.root == nil { WelcomeView() } else { BrowserView() }
         }
+        .onOpenURL { store.link = DeepLink($0) }
         .onChange(of: phase, initial: true) { _, phase in
             if phase == .active { Task { await store.refresh() } }
         }

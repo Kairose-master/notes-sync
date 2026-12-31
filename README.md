@@ -68,7 +68,9 @@ The app in `android/` browses, searches and shows the notes, and writes new text
 2. Install `android/app/build/outputs/apk/debug/app-debug.apk`, for example with `adb install`, or copy it to the phone and open it.
 3. On first launch, choose the `NotesSync` folder itself, not the `notes` folder inside it.
 
-Sync conflict copies (`*.sync-conflict-*`) are listed separately under **Sync conflicts**.
+Sync conflict copies (`*.sync-conflict-*`) are listed separately under **Sync conflicts**, where you can [resolve them](#conflicts).
+
+**Widget.** Hold an empty spot on the home screen, choose **Widgets**, and drag **Recent notes** from NotesSync. It lists the latest notes; tap one to open it, or **+** to write a new one. It is refreshed whenever the app loads or saves notes, and about every 30 minutes. Android may delay this to save battery. Until a folder is chosen, the widget shows a hint that opens the app.
 
 ## iPhone and iPad app
 
@@ -82,6 +84,55 @@ iOS apps cannot read Apple Notes. The app in `ios/` works on a folder in iCloud 
 A free Apple Account is enough, because the app uses the folder picker and no iCloud entitlement. Apps signed with a free account stop opening after 7 days; run the app from Xcode again to renew it.
 
 Files that are not on the device yet are downloaded when the app sees them. Search covers a note's text once it is downloaded.
+
+**Widget.** Hold an empty spot on the home screen, tap **Edit > Add Widget**, and choose **NotesSync**. The medium widget opens the note that you tap, or a new one. The small widget has a single tap target, which iOS does not let apps divide with links, so it always opens a new note. The widget shows the list from the last time the app loaded notes. While an editor is open in the app, a tap only brings the app to the front, so that no text is lost.
+
+**App Group for the widget.** A widget cannot open the folder that you picked, so the app leaves a small list (titles, short previews, paths and dates of the 12 latest notes) in an App Group container on the device.
+
+- On a real device, the App Group must be enabled for your signing team. In Xcode, select each of the targets **NotesSync** and **NotesSyncWidget**, and check the group under Signing & Capabilities > App Groups.
+- The identifier is `group.com.kairose.notessync`. If it is taken, change the project build setting `APP_GROUP_ID`; both targets use it.
+- If you change the app's bundle identifier, change the widget's too. It must start with the app's, for example `com.example.NotesSync.Widget`.
+- If your team cannot use App Groups, clear the build setting **Code Signing Entitlements** of both targets. Everything else works, and the widget simply shows the hint to open the app.
+
+## Search
+
+Both apps search titles and text.
+
+- Upper and lower case, spaces, and the way accents or Hangul are encoded make no difference: `회의메모` finds `회의 메모`. Because spaces are ignored, a short word can also match across two words.
+- **Choseong:** initial consonants find Korean words. `ㅎㅇ` finds `회의`, and you can mix them with syllables, as in `장ㅂㄱ` for `장보기`.
+- With several words, a note must contain all of them, in the title or the text.
+- Matches are highlighted in the title and in an excerpt around the first match.
+- While you search, use the folder button to search only one folder and its subfolders, or **All folders**.
+
+## Conflicts
+
+When two devices change the same file, Syncthing keeps the second version as `name.sync-conflict-<date>-<time>-<device>.md`. iCloud Drive can also keep several versions of one file. The apps find these in `notes/` and `inbox/`, and show their number on the first screen. The iPhone and iPad app also finds the versions that iCloud kept.
+
+Open one to see both versions, their dates, the device and the differences line by line. The original is the file with the same name in the same folder, or, if the note was moved or renamed, the one with the same 8-character code. If there is none, only the copy is shown.
+
+| Choice | New note in `Android에서` | Conflict copy |
+| --- | --- | --- |
+| Keep original | none | archived |
+| Keep conflict version | its text, titled `<title> (병합)` | archived |
+| Keep both | its text, titled `<title> (충돌 사본)` | archived |
+| Save merged text | your text, titled `<title> (병합)` | archived |
+
+- **Why a new note?** `notes/` is one-way, and the bridge can only add to a note, not replace its text. So the original in Apple Notes is never changed. If you no longer want it, delete it in Apple Notes yourself.
+- **Merged text** starts with every line of both versions, so you only delete what you do not need.
+- **Order:** the app saves the chosen text in `inbox/` first, and only then moves the conflict copy away. If something fails in between, you may get a duplicate, but no text is lost.
+- **Archive:** copies are moved to `.conflicts-resolved/<time>/` in the sync folder, next to `notes/` and `inbox/`. Nothing deletes them. The folder is hidden (in Finder, press Command-Shift-Period) and is synced like the rest, without encryption. Empty it yourself when you are sure.
+- If both versions have the same text, or the text you save equals the original, no new note is made.
+- **In `inbox/`**, the original has not reached Apple Notes yet. If you keep the conflict version or merged text, the original is archived too, so that it is not imported as well.
+- **Versions kept by iCloud** are first written to the archive as `name.sync-conflict-<date>-<time>-icloud.md`, and only then marked as resolved. The app never removes versions itself.
+- If Android's storage cannot move a file, the app copies it, compares every byte, and only then removes the source.
+
+### What the bridge does
+
+- **Inbox:** a conflict copy becomes a new note titled `… (충돌 사본)`. It is never appended, even if its name has a note's code, because it is another version and not an addition. The Mac does this within about a minute, so conflicts in `inbox/` often disappear before you open them.
+- **Export:** conflict copies in `notes/` are never overwritten or deleted, even when their note is moved, locked or deleted.
+- **iCloud Drive:** conflict copies are mirrored like notes. A copy that you resolve in one app is also archived on the other side.
+- **Changes on the iCloud side:** the bridge remembers a hash of every file it wrote. If a file in the iCloud `notes/` was changed there, that version is kept beside it as `name.sync-conflict-<date>-<time>-icloud.md` before the note is written again.
+- `status` shows the number of conflicts and archived copies.
 
 ## How edits in the apps are handled
 
@@ -99,7 +150,8 @@ Text continued on the last line also starts on a new line in Apple Notes. Notes 
 
 If iCloud Drive is on, the bridge keeps a second copy for the iPhone and iPad app in `NotesSync` in iCloud Drive. It creates the folder itself.
 
-- After each export, `notes/` is copied there. Only changed files are written, and files that are gone from `~/NotesSync/notes` are deleted. Do not keep your own files in this `notes` folder.
+- After each export, `notes/` is copied there. Only changed files are written, and files that are gone from `~/NotesSync/notes` are deleted. Text that was changed on the iCloud side is [kept as a conflict copy](#what-the-bridge-does). Do not keep your own files in this `notes` folder: they are moved to `.conflicts-resolved/`.
+- The first run after an update from 0.1 has no hashes yet. A note that changed just before it can leave one conflict copy too many.
 - Its `inbox/` works like the other inbox.
 - A problem with iCloud Drive is logged, but does not stop the Syncthing folder.
 - macOS may ask for access to iCloud Drive. Choose **Allow**.
@@ -137,8 +189,8 @@ The log is `~/Library/Logs/notes-sync.log`. Exit codes: 0 success, 1 some items 
 
 ## Limitations
 
-- **`notes/` is one-way.** Edits there never reach Apple Notes, and are overwritten when the note next changes. A file deleted there is exported again.
-- **Locked notes are skipped.** If you lock an exported note, its file is deleted. Syncthing file versioning, if you turned it on, may keep old copies.
+- **`notes/` is one-way.** Edits there never reach Apple Notes, and are overwritten when the note next changes (in iCloud Drive, the edited version is [kept](#what-the-bridge-does)). A file deleted there is exported again.
+- **Locked notes are skipped.** If you lock an exported note, its file is deleted, but conflict copies and archived copies of it stay until you delete them. Syncthing file versioning, if you turned it on, may keep old copies.
 - **Attachments are placeholders**, such as `[attachment: image/png]`.
 - **Appending rewrites the whole note.** AppleScript offers no other way, and this can turn checklists into plain lists and simplify formatting. Notes with attachments would lose them, so text for these goes into a new note instead. The same applies to locked notes.
 - **Checklists may be exported as plain lists**, because the HTML that Notes provides may not include the check marks.
@@ -152,7 +204,8 @@ The log is `~/Library/Logs/notes-sync.log`. Exit codes: 0 success, 1 some items 
 - notes-sync and the apps make no network connections. Syncthing and iCloud Drive do the transfer.
 - The log has counts and error numbers, never titles or text.
 - Exported notes are **unencrypted files** on both devices, and apps with storage access on the phone can read them. Use a screen lock and device encryption.
-- `~/NotesSync/.state` contains file names. The installer adds it to `.stignore`, so it is not synced.
+- The widgets show titles and previews on the home screen. The apps keep the list for them in their private storage on the device.
+- `~/NotesSync/.state` contains file names and hashes. The installer adds it to `.stignore`, so it is not synced.
 
 ## Tests
 

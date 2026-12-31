@@ -1,6 +1,7 @@
 package com.kairose.notes
 
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
@@ -9,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.AlertDialog
@@ -27,15 +29,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
+    private val model: MainViewModel by viewModels()
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        WidgetLink.from(intent)?.let(model::follow)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // After a rotation or a restart, the same intent arrives again.
+        if (savedInstanceState == null) WidgetLink.from(intent)?.let(model::follow)
         setContent {
             NotesTheme {
-                Surface(color = MaterialTheme.colorScheme.background) { App() }
+                Surface(color = MaterialTheme.colorScheme.background) { App(model) }
             }
         }
     }
@@ -67,7 +77,7 @@ private fun NotesTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun App(model: MainViewModel = viewModel()) {
+private fun App(model: MainViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) model.choose(uri)
     }
@@ -98,6 +108,7 @@ private fun App(model: MainViewModel = viewModel()) {
                 is Screen.Folder -> FolderScreen(model, screen.path, pick)
                 is Screen.Reader -> ReaderScreen(model, screen.id)
                 is Screen.Conflicts -> ConflictsScreen(model)
+                is Screen.Resolve -> ResolveScreen(model, screen.id)
             }
         }
     }

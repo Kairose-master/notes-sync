@@ -29,6 +29,10 @@ function run(argv) {
   eq('sanitize emoji', String([...core.sanitize('😀'.repeat(200))].length), '50');
   eq('hash name', core.hashFromName('제목-0a1b2c3d.md'), '0a1b2c3d');
   eq('hash none', String(core.hashFromName('제목-0a1b2c3.md')), 'null');
+  eq('conflict name', core.conflictName('회의-0a1b2c3d.md', '20270101-101010', 'icloud'), '회의-0a1b2c3d.sync-conflict-20270101-101010-icloud.md');
+  eq('conflict of a conflict', core.conflictName('a.sync-conflict-20260101-000000-ABCDEFG.md', '20270101-101010', 'icloud'), 'a.sync-conflict-20270101-101010-icloud.md');
+  eq('title that looks like a conflict', String(core.isConflictName(core.notePath(['x'], 'a.sync-conflict-b', 'n1'))), 'false');
+  eq('conflict title', core.textToHtml('# 회의\n본문', true, ' (충돌 사본)'), '<div><h1>회의 (충돌 사본)</h1></div>\n<div>본문</div>');
   eq('inbox names', ['a.md', 'b.TXT', '.h.md', '.syncthing.a.md.tmp', 'c.pdf', '~syncthing~x.md'].filter(core.isInboxName).join(), 'a.md,b.TXT');
   const file = core.renderFile({ title: 'a"b', folders: ['iCloud', 'x'], modified: 0, id: 'x-coredata://1/p1', html: '<div>hi</div>', attachments: [] });
   eq('header round trip', core.splitHeader(file).id + core.splitHeader(file).content, 'x-coredata://1/p1\nhi\n');

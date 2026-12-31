@@ -21,9 +21,13 @@ sealed interface Screen {
     data class Folder(val path: List<String>) : Screen
     data class Reader(val id: String) : Screen
     data object Conflicts : Screen
+    data class Resolve(val id: String) : Screen
 }
 
 data class Editor(val note: Note?, val original: String)
+
+/** Merged text being edited. It keeps the conflict, which may disappear from the list meanwhile. */
+data class Merge(val conflict: Conflict, val start: String)
 
 /** Holds all state, so that it survives rotation. */
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -35,6 +39,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var tree by mutableStateOf<Uri?>(savedTree())
         private set
     var notes by mutableStateOf<List<Note>>(emptyList())
+        private set
+    var conflicts by mutableStateOf<List<Conflict>>(emptyList())
         private set
     var pending by mutableStateOf(0)
         private set
@@ -49,19 +55,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var editor by mutableStateOf<Editor?>(null)
         private set
     var editorText by mutableStateOf("")
+    var merge by mutableStateOf<Merge?>(null)
+        private set
+    var mergeText by mutableStateOf("")
     var query by mutableStateOf("")
+
+    /** Restricts the search to a folder and its subfolders; empty means all. */
+    var searchFolder by mutableStateOf<List<String>>(emptyList())
 
     /** A string resource to show in a dialog. */
     var message by mutableStateOf<Int?>(null)
 
     val screens = mutableStateListOf<Screen>(Screen.Folder(emptyList()))
 
-    private fun savedTree(): Uri? {
-        val saved = settings.getString("tree", null) ?: return null
-        val uri = Uri.parse(saved)
-        val allowed = resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission && it.isWritePermission }
-        return if (allowed) uri else null
-    }
+    private fun savedTree(): Uri? = savedTree(getApplication())
 
     fun choose(uri: Uri) {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -76,8 +83,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settings.edit().putString("tree", uri.toString()).apply()
         tree = uri
         notes = emptyList()
+        conflicts = emptyList()
         pending = 0
         query = ""
+        searchFolder = emptyList()
         screens.clear()
         screens.add(Screen.Folder(emptyList()))
         refresh()
@@ -105,12 +114,65 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         repository.sort(filled)
                     }
                 }
+                val all = notes
+                conflicts = withContext(Dispatchers.IO) {
+                    val inbox = listing.inbox.map { runCatching { repository.read(folder, it) }.getOrDefault(it) }
+                    ConflictLogic.pair(all + inbox)
+                }
+                RecentNotes.publish(getApplication(), folder, all)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 failed = true
             }
             loading = false
+        }
+    }
+
+    /** Follows a tap in the widget. Text in an open editor is never discarded. */
+    fun follow(link: WidgetLink) {
+        if (tree == null) return
+        when (link) {
+            is WidgetLink.New -> if (editor == null) edit(null)
+            is WidgetLink.Open -> if (merge == null) {
+                query = ""
+                screens.clear()
+                screens.add(Screen.Folder(emptyList()))
+                screens.add(Screen.Reader(link.id))
+            }
+        }
+    }
+
+    fun startMerge(conflict: Conflict) {
+        val start = ConflictLogic.mergeStart(conflict)
+        mergeText = start
+        merge = Merge(conflict, start)
+    }
+
+    fun closeMerge() {
+        merge = null
+        mergeText = ""
+    }
+
+    fun resolve(conflict: Conflict, choice: ConflictLogic.Choice, merged: String = "") {
+        val folder = tree ?: return
+        if (saving || !conflict.ready) return
+        val plan = ConflictLogic.plan(conflict, choice, merged)
+        saving = true
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { repository.resolve(folder, conflict, plan, choice == ConflictLogic.Choice.MERGE) }
+                message = if (plan.text == null) R.string.conflict_archived else R.string.conflict_saved
+                closeMerge()
+                if (screens.last() is Screen.Resolve) back()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = R.string.conflict_failed
+            } finally {
+                saving = false
+            }
+            refresh()
         }
     }
 
@@ -172,4 +234,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+}
+
+/** The chosen folder, if the app may still use it. The widget reads it too. */
+fun savedTree(context: Context): Uri? {
+    val saved = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("tree", null) ?: return null
+    val uri = Uri.parse(saved)
+    val allowed = context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission && it.isWritePermission }
+    return if (allowed) uri else null
 }
